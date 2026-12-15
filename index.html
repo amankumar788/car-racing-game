@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Car Racing Game</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 12px;
+    }
+    .hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 380px;
+      background: #1e293b;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-weight: 600;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      background: #3b82f6;
+      color: #fff;
+      border: none;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:hover { background: #2563eb; }
+    button.secondary { background: #475569; }
+    button.secondary:hover { background: #334155; }
+    .stage-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 380px;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      background: #1e293b;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #334155;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      gap: 12px;
+    }
+    .overlay.hidden { display: none; }
+    .touch-pad {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      width: 100%;
+      max-width: 380px;
+    }
+    .touch-btn {
+      padding: 14px;
+      font-size: 1.1rem;
+      background: #1e293b;
+      border: 1px solid #475569;
+      border-radius: 10px;
+    }
+    .hint { font-size: 0.85rem; color: #94a3b8; text-align: center; max-width: 380px; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>Score: <span id="score">0</span> | Speed: <span id="speedLabel">1.0x</span></div>
+    <div class="controls">
+      <button id="pauseBtn" class="secondary" type="button">Pause</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="gameCanvas" width="380" height="520"></canvas>
+    <div id="overlay" class="overlay">
+      <h2 id="overlayTitle">Lane Racer</h2>
+      <p id="overlayText">Dodge oncoming cars using Left/Right arrow keys or on-screen buttons.</p>
+      <p id="finalScoreText" class="hidden"></p>
+      <button id="actionBtn" type="button">Start Game</button>
+    </div>
+  </div>
+
+  <div class="touch-pad">
+    <button id="leftBtn" class="touch-btn" type="button" aria-label="Move Left">◀ Left</button>
+    <button id="rightBtn" class="touch-btn" type="button" aria-label="Move Right">Right ▶</button>
+  </div>
+  <p class="hint">Tip: Use ← and → arrow keys on desktop, or tap Left/Right on touch screens.</p>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const speedEl = document.getElementById("speedLabel");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlayText = document.getElementById("overlayText");
+    const finalScoreText = document.getElementById("finalScoreText");
+    const actionBtn = document.getElementById("actionBtn");
+    const leftBtn = document.getElementById("leftBtn");
+    const rightBtn = document.getElementById("rightBtn");
+
+    const LANES = 3;
+    const laneWidth = canvas.width / LANES;
+    const player = { lane: 1, width: 44, height: 76, y: canvas.height - 98, color: "#38bdf8" };
+    const enemyColors = ["#f43f5e", "#f59e0b", "#a855f7", "#10b981"];
+
+    let enemies = [];
+    let score = 0;
+    let speed = 4.2;
+    let stripeOffset = 0;
+    let spawnTimer = 0;
+    let gameState = "idle"; // "idle" | "playing" | "paused" | "gameover"
+    let animId = null;
+
+    function laneCenterX(lane) {
+      return lane * laneWidth + laneWidth / 2;
+    }
+
+    function resetGame() {
+      enemies = [];
+      score = 0;
+      speed = 4.2;
+      spawnTimer = 0;
+      player.lane = 1;
+      scoreEl.textContent = "0";
+      speedEl.textContent = "1.0x";
+    }
+
+    function startGame() {
+      resetGame();
+      gameState = "playing";
+      pauseBtn.textContent = "Pause";
+      overlay.classList.add("hidden");
+      cancelAnimationFrame(animId);
+      loop();
+    }
+
+    function togglePause() {
+      if (gameState === "playing") {
+        gameState = "paused";
+        pauseBtn.textContent = "Resume";
+        overlayTitle.textContent = "Game Paused";
+        overlayText.textContent = "Take a breather—click Resume whenever you are ready.";
+        finalScoreText.classList.add("hidden");
+        actionBtn.textContent = "Resume";
+        overlay.classList.remove("hidden");
+        cancelAnimationFrame(animId);
+      } else if (gameState === "paused") {
+        gameState = "playing";
+        pauseBtn.textContent = "Pause";
+        overlay.classList.add("hidden");
+        loop();
+      }
+    }
+
+    function gameOver() {
+      gameState = "gameover";
+      pauseBtn.textContent = "Pause";
+      overlayTitle.textContent = "Game Over";
+      overlayText.textContent = "Crash! Try to weave past more traffic next run.";
+      finalScoreText.textContent = `Final Score: ${score}`;
+      finalScoreText.classList.remove("hidden");
+      actionBtn.textContent = "Restart";
+      overlay.classList.remove("hidden");
+      cancelAnimationFrame(animId);
+    }
+
+    function moveLane(delta) {
+      if (gameState !== "playing") return;
+      player.lane = Math.max(0, Math.min(LANES - 1, player.lane + delta));
+    }
+
+    function spawnEnemy() {
+      const lane = Math.floor(Math.random() * LANES);
+      const color = enemyColors[Math.floor(Math.random() * enemyColors.length)];
+      enemies.push({
+        lane,
+        x: laneCenterX(lane) - 22,
+        y: -85,
+        width: 44,
+        height: 76,
+        color,
+        passed: false
+      });
+    }
+
+    function drawCar(x, y, w, h, color, isPlayer) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 8);
+      ctx.fill();
+
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(x + 7, y + (isPlayer ? 14 : 18), w - 14, 16);
+      ctx.fillRect(x + 8, y + (isPlayer ? 44 : 40), w - 16, 12);
+
+      ctx.fillStyle = "#fef08a";
+      if (isPlayer) {
+        ctx.fillRect(x + 6, y + 2, 8, 5);
+        ctx.fillRect(x + w - 14, y + 2, 8, 5);
+      } else {
+        ctx.fillStyle = "#fca5a5";
+        ctx.fillRect(x + 6, y + h - 7, 8, 5);
+        ctx.fillRect(x + w - 14, y + h - 7, 8, 5);
+      }
+    }
+
+    function update() {
+      speed = Math.min(11, 4.2 + score * 0.08);
+      speedEl.textContent = `${(speed / 4.2).toFixed(1)}x`;
+      stripeOffset = (stripeOffset + speed) % 60;
+
+      spawnTimer++;
+      const spawnInterval = Math.max(26, Math.floor(68 - speed * 4.2));
+      if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        spawnEnemy();
+      }
+
+      const px = laneCenterX(player.lane) - player.width / 2;
+      const py = player.y;
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.y += speed;
+
+        if (!e.passed && e.y > py + player.height) {
+          e.passed = true;
+          score += 1;
+          scoreEl.textContent = String(score);
+        }
+
+        const hitX = px < e.x + e.width - 4 && px + player.width - 4 > e.x;
+        const hitY = py < e.y + e.height - 4 && py + player.height - 4 > e.y;
+        if (hitX && hitY) {
+          gameOver();
+          return;
+        }
+
+        if (e.y > canvas.height + 100) {
+          enemies.splice(i, 1);
+        }
+      }
+    }
+
+    function render() {
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#64748b";
+      ctx.fillRect(0, 0, 8, canvas.height);
+      ctx.fillRect(canvas.width - 8, 0, 8, canvas.height);
+
+      ctx.fillStyle = "#e2e8f0";
+      for (let lane = 1; lane < LANES; lane++) {
+        const x = lane * laneWidth - 2.5;
+        for (let y = -60 + stripeOffset; y < canvas.height; y += 60) {
+          ctx.fillRect(x, y, 5, 32);
+        }
+      }
+
+      enemies.forEach(e => drawCar(e.x, e.y, e.width, e.height, e.color, false));
+      const px = laneCenterX(player.lane) - player.width / 2;
+      drawCar(px, player.y, player.width, player.height, player.color, true);
+    }
+
+    function loop() {
+      if (gameState !== "playing") return;
+      update();
+      render();
+      animId = requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { e.preventDefault(); moveLane(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); moveLane(1); }
+      else if (e.key === " " || e.key === "p" || e.key === "P") {
+        if (gameState === "playing" || gameState === "paused") {
+          e.preventDefault();
+          togglePause();
+        }
+      }
+    });
+
+    leftBtn.addEventListener("click", () => moveLane(-1));
+    rightBtn.addEventListener("click", () => moveLane(1));
+    pauseBtn.addEventListener("click", togglePause);
+    actionBtn.addEventListener("click", () => {
+      if (gameState === "paused") togglePause();
+      else startGame();
+    });
+
+    render();
+  </script>
+</body>
+</html>
